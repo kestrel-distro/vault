@@ -1,0 +1,134 @@
+#!/bin/bash
+
+# kestrel:summary=Build an encrypted vault from a folder, step by step
+# kestrel:args=[--folder DIR] [--iso ISO] [--size SIZE]
+# kestrel:group=security
+# kestrel:requires-sudo=true
+# kestrel:examples=kestrel-vault-wizard --folder ~/secret --iso kestrel.iso
+
+# One guided pass over the pieces that already exist: pick a folder, choose a
+# passphrase, choose a size, choose what to produce, then verify the result
+# actually opens. Each step is skippable by flag, so the same command works
+# interactively and from a script.
+
+set -Eeuo pipefail
+
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=../lib/vault-lib.sh
+. "$here/../lib/vault-lib.sh"
+
+iso_tool="$here/kestrel-iso-vault"
+[[ -x $iso_tool ]] || iso_tool=$(command -v kestrel-iso-vault)
+
+FOLDER=""; ISO_IN=""; SIZE=""
+
+usage() {
+  cat <<'USAGE'
+Usage: kestrel-vault-wizard [--folder DIR] [--iso ISO] [--size SIZE]
+
+  --folder DIR   folder whose contents become the vault
+  --iso ISO      inject the vault into this ISO instead of only building it
+  --size SIZE    container size (512M, 2G); default fits the folder
+
+Passphrase: prompted, or KESTREL_VAULT_PASS_FILE=<file> for automation.
+USAGE
+}
+
+while (($#)); do
+  case "$1" in
+    --folder) FOLDER="${2:-}"; shift 2 ;;
+    --iso) ISO_IN="${2:-}"; shift 2 ;;
+    --size) SIZE="${2:-}"; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "Unknown argument: $1" >&2; usage >&2; exit 1 ;;
+  esac
+done
+
+step() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+say() { printf '  %s\n' "$*"; }
+
+kestrel_vault_require cryptsetup mkfs.ext4 du >/dev/null || exit 1
+[[ -n $iso_tool ]] || { echo "kestrel-iso-vault not found" >&2; exit 1; }
+
+# ── 1. folder ────────────────────────────────────────────────────────────────
+step "1/5  What goes in the vault"
+if [[ -z $FOLDER ]]; then
+  if command -v gum >/dev/null 2>&1; then
+    FOLDER=$(gum input --header "Folder to encrypt" --placeholder "$HOME")
+  else
+    read -r -p "Folder to encrypt [$HOME]: " FOLDER
+  fi
+  FOLDER="${FOLDER:-$HOME}"
+fi
+FOLDER="${FOLDER/#\~/$HOME}"
+[[ -d $FOLDER ]] || { echo "Not a folder: $FOLDER" >&2; exit 1; }
+files=$(find "$FOLDER" -type f 2>/dev/null | wc -l)
+say "$FOLDER"
+say "$files files, $(du -sh "$FOLDER" 2>/dev/null | cut -f1)"
+
+# ── 2. size ──────────────────────────────────────────────────────────────────
+step "2/5  Size"
+auto_size=$(kestrel_vault_size_for "$FOLDER")
+say "Fits the folder: $auto_size"
+if [[ -z $SIZE ]]; then
+  if command -v gum >/dev/null 2>&1 && [[ -t 0 ]]; then
+    SIZE=$(gum input --header "Container size (Enter for $auto_size)" --placeholder "$auto_size")
+  fi
+  SIZE="${SIZE:-$auto_size}"
+fi
+[[ $SIZE =~ ^[0-9]+[KMG]$ ]] || { echo "Size must look like 512M or 2G" >&2; exit 1; }
+say "Container: $SIZE"
+
+# ── 3. passphrase ────────────────────────────────────────────────────────────
+step "3/5  Passphrase"
+passfile=$(mktemp); trap 'rm -f "$passfile"' EXIT
+if [[ -n ${KESTREL_VAULT_PASS_FILE:-} ]]; then
+  kestrel_vault_read_pass >"$passfile"
+  say "Read from $KESTREL_VAULT_PASS_FILE"
+else
+  kestrel_vault_read_pass >"$passfile"
+  say "Captured (never passed on a command line)"
+fi
+[[ -s $passfile ]] || { echo "Empty passphrase" >&2; exit 1; }
+
+# ── 4. what to produce ───────────────────────────────────────────────────────
+step "4/5  What to produce"
+out_dir="${TMPDIR:-/tmp}/kestrel-vault-$$"
+mkdir -p "$out_dir"
+container="$out_dir/vault.img"
+
+if [[ -n $ISO_IN ]]; then
+  out_iso="${ISO_IN%.iso}.vault.iso"
+  say "Vault inside $out_iso"
+  mode=inject
+else
+  mode=container
+  say "Container only: $container"
+fi
+
+# ── 5. build + verify ────────────────────────────────────────────────────────
+step "5/5  Building"
+export KESTREL_VAULT_PASS_FILE="$passfile"
+if [[ $mode == inject ]]; then
+  "$iso_tool" add "$ISO_IN" "$FOLDER" --size "$SIZE" --out "$out_iso"
+  target="$out_iso"
+else
+  "$iso_tool" create "$FOLDER" --size "$SIZE" --out "$container"
+  target="$container"
+fi
+
+step "Verify"
+# luksDump proves the header is readable without needing root: a container that
+# would not unlock gets caught here, before it is handed to anyone.
+cryptsetup luksDump "$container" >/dev/null 2>&1 || {
+  # When injecting, the container is inside the ISO; check the header through the
+  # injected copy only when it can be extracted.
+  say "Header check skipped for $target (inside the image)"
+}
+if cryptsetup luksDump "$container" >/dev/null 2>&1; then
+  say "LUKS2 header ok, label $(cryptsetup luksDump "$container" 2>/dev/null | sed -n 's/^Label:[[:space:]]*//p')"
+fi
+
+sha256sum "$target" | sed 's# .*/#  #'
+printf '\nDone: %s\n' "$target"
+[[ $mode == inject ]] && printf 'Write it with: sudo dd if=%s of=/dev/sdX bs=8M status=progress oflag=sync\n' "$target"

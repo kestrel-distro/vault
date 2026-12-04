@@ -1,0 +1,27 @@
+.TH KESTREL-VAULT 1 "December 2026" "kestrel-vault" "User Commands"
+.SH NAME
+kestrel-vault \- unlock the portable encrypted Kestrel vault
+.SH SYNOPSIS
+.B kestrel-vault
+.RI [ unlock | lock | status | help ]
+.SH DESCRIPTION
+Opens the LUKS2 container baked into the live medium and mounts it read-only
+under a copy-on-write overlay. Writes made during the session live in the
+overlay and are discarded on
+.BR lock ,
+on reboot, or when the medium is removed; the encrypted container itself is
+never modified.
+.PP
+Configuration is read from
+.I /etc/kestrel/vault.conf
+and can be overridden with
+.BR KESTREL_VAULT_CONTAINER ,
+.BR KESTREL_VAULT_COW_BACKEND ,
+.BR KESTREL_VAULT_MOUNTPOINT .
+.SH ENVIRONMENT
+.TP
+.B KESTREL_VAULT_PASS_FILE
+File holding the passphrase, for non-interactive use. The passphrase never
+appears on a command line.
+.SH SEE ALSO
+.BR kestrel-iso-vault (1)

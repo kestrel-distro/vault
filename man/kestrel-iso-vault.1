@@ -1,0 +1,38 @@
+.TH KESTREL-ISO-VAULT 1 "December 2026" "kestrel-iso-vault" "User Commands"
+.SH NAME
+kestrel-iso-vault \- build or inject an encrypted vault into a Kestrel ISO
+.SH SYNOPSIS
+.B kestrel-iso-vault add
+.I in.iso folder
+.RB [ \-\-size
+.IR SIZE ]
+.RB [ \-\-out
+.IR out.iso ]
+.br
+.B kestrel-iso-vault create
+.I folder
+.B \-\-out
+.I vault.img
+.RB [ \-\-size
+.IR SIZE ]
+.br
+.B kestrel-iso-vault list
+.I iso
+.br
+.B kestrel-iso-vault remove
+.I in.iso
+.RB [ \-\-out
+.IR out.iso ]
+.SH DESCRIPTION
+Builds a LUKS2 container holding an ext4 filesystem with the contents of
+.IR folder ,
+and either writes it out or places it at
+.I /kestrel/vault.img
+on a Kestrel ISO, outside the squashfs.
+.PP
+The default size fits the folder plus five percent plus 64 MiB. The passphrase
+is prompted unless
+.B KESTREL_VAULT_PASS_FILE
+is set.
+.SH SEE ALSO
+.BR kestrel-vault (1)
