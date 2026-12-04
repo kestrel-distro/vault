@@ -5,7 +5,7 @@ pkgrel=1
 pkgdesc="Build and unlock the Kestrel portable LUKS2 vault"
 arch=('any')
 url="https://github.com/kestrel-distro/vault"
-license=('MIT')
+license=('GPL-3.0-or-later')
 depends=('cryptsetup' 'e2fsprogs' 'util-linux')
 optdepends=('libisoburn: inject a vault into an ISO'
             'gum: interactive prompts'
